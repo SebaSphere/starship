@@ -9,8 +9,12 @@
     "ServerWorldMixin"
   ],
   "client": [
+    "ClientPlayNetworkHandlerMixin",
+    "DownloadingTerrainScreenMixin",
+    "EntityViewAccessor",
     "FramebufferMixin",
     "GameRendererMixin",
+    "MinecraftClientFboMixin",
     "WindowMixin",
     "WorldRendererAccessor"
   ],

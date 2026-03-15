@@ -48,7 +48,7 @@ public class ShipHudRenderer implements HudRenderCallback {
         drawContext.drawText(textRenderer, headStr, x, y, 0xFFFFFF, true);
         y += lineHeight;
 
-        Vec3d vel = localShip.spacePos.subtract(localShip.prevSpacePos);
+        Vec3d vel = localShip.renderPos.subtract(localShip.prevRenderPos);
         double speed = vel.length() * 20.0;
         String speedStr = String.format("§7Speed: §f%.2f u/s", speed);
         drawContext.drawText(textRenderer, speedStr, x, y, 0xFFFFFF, true);

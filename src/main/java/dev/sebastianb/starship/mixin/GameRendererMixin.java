@@ -1,6 +1,7 @@
 package dev.sebastianb.starship.mixin;
 
 import dev.sebastianb.starship.Starship;
+import dev.sebastianb.starship.client.SeamlessTransitionTracker;
 import dev.sebastianb.starship.client.ShipWorldRenderer;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
@@ -24,6 +25,46 @@ public abstract class GameRendererMixin {
     @Shadow public abstract double getFov(Camera camera, float tickDelta, boolean changingFov);
 
     @Shadow public abstract Matrix4f getBasicProjectionMatrix(double fov);
+
+    // ── Camera animation: override yaw/pitch for the duration of renderWorld ────
+
+    @Inject(method = "renderWorld", at = @At("HEAD"))
+    private void starship_beforeRenderWorld(float tickDelta, long limitTime,
+                                             MatrixStack matrices, CallbackInfo ci) {
+        if (client.player == null || !SeamlessTransitionTracker.isAnimating) return;
+
+        float toYaw   = client.player.getYaw();
+        float toPitch = client.player.getPitch();
+        float[] anim  = SeamlessTransitionTracker.getAnimatedAngles(toYaw, toPitch);
+        if (anim == null) return;
+
+        EntityViewAccessor acc = (EntityViewAccessor) client.player;
+        SeamlessTransitionTracker.savedYaw       = toYaw;
+        SeamlessTransitionTracker.savedPitch     = toPitch;
+        SeamlessTransitionTracker.savedPrevYaw   = acc.starship_getPrevYaw();
+        SeamlessTransitionTracker.savedPrevPitch = acc.starship_getPrevPitch();
+
+        client.player.setYaw(anim[0]);
+        client.player.setPitch(anim[1]);
+        acc.starship_setPrevYaw(anim[0]);
+        acc.starship_setPrevPitch(anim[1]);
+        SeamlessTransitionTracker.overrideActive = true;
+    }
+
+    @Inject(method = "renderWorld", at = @At("TAIL"))
+    private void starship_afterRenderWorld(float tickDelta, long limitTime,
+                                            MatrixStack matrices, CallbackInfo ci) {
+        if (!SeamlessTransitionTracker.overrideActive) return;
+
+        EntityViewAccessor acc = (EntityViewAccessor) client.player;
+        client.player.setYaw(SeamlessTransitionTracker.savedYaw);
+        client.player.setPitch(SeamlessTransitionTracker.savedPitch);
+        acc.starship_setPrevYaw(SeamlessTransitionTracker.savedPrevYaw);
+        acc.starship_setPrevPitch(SeamlessTransitionTracker.savedPrevPitch);
+        SeamlessTransitionTracker.overrideActive = false;
+    }
+
+    // ── Remote-ship world render ─────────────────────────────────────────────
 
     @Inject(
         method = "renderWorld",

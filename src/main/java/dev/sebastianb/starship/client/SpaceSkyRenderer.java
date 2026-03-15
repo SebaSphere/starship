@@ -13,12 +13,64 @@ import org.joml.Matrix4f;
 public class SpaceSkyRenderer implements DimensionRenderingRegistry.SkyRenderer {
 
     private static VertexBuffer starsBuffer = null;
+    private static VertexBuffer skyBoxBuffer = null;
     private static boolean initialized = false;
 
-    private static void initStars() {
+    private static void init() {
         if (initialized) return;
         initialized = true;
 
+        buildSkyBox();
+        buildStars();
+    }
+
+    /** A large black cube that covers the entire sky, overpainting the grey clear color. */
+    private static void buildSkyBox() {
+        // 6 faces * 4 vertices * 16 bytes (POSITION_COLOR: 3 floats + 4 ubytes)
+        BufferBuilder builder = new BufferBuilder(6 * 4 * 16);
+        builder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
+        float s = 200.0f;
+
+        // +X
+        builder.vertex( s, -s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex( s,  s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex( s,  s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex( s, -s,  s).color(0f,0f,0f,1f).next();
+        // -X
+        builder.vertex(-s, -s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s,  s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s,  s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s, -s, -s).color(0f,0f,0f,1f).next();
+        // +Y
+        builder.vertex(-s,  s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s,  s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex( s,  s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex( s,  s, -s).color(0f,0f,0f,1f).next();
+        // -Y
+        builder.vertex(-s, -s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s, -s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex( s, -s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex( s, -s,  s).color(0f,0f,0f,1f).next();
+        // +Z
+        builder.vertex( s, -s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex( s,  s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s,  s,  s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s, -s,  s).color(0f,0f,0f,1f).next();
+        // -Z
+        builder.vertex(-s, -s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex(-s,  s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex( s,  s, -s).color(0f,0f,0f,1f).next();
+        builder.vertex( s, -s, -s).color(0f,0f,0f,1f).next();
+
+        try {
+            skyBoxBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            skyBoxBuffer.bind();
+            skyBoxBuffer.upload(builder.end());
+            VertexBuffer.unbind();
+        } catch (Exception ignored) {}
+    }
+
+    private static void buildStars() {
         Random random = Random.create(1337L);
         BufferBuilder builder = new BufferBuilder(7 * 4 * 3000);
         builder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
@@ -56,46 +108,67 @@ public class SpaceSkyRenderer implements DimensionRenderingRegistry.SkyRenderer 
             builder.vertex((float)(x+dx-ux),(float)(y-uy),(float)(z+dz-uz)).color(r,g,b,1.0f).next();
         }
 
-        BufferBuilder.BuiltBuffer built;
         try {
-            built = builder.end();
-        } catch (Exception e) {
-            return;
-        }
-
-        starsBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        starsBuffer.bind();
-        starsBuffer.upload(built);
-        VertexBuffer.unbind();
+            starsBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            starsBuffer.bind();
+            starsBuffer.upload(builder.end());
+            VertexBuffer.unbind();
+        } catch (Exception ignored) {}
     }
 
     @Override
     public void render(WorldRenderContext context) {
-        initStars();
-        if (starsBuffer == null) return;
+        init();
+        if (starsBuffer == null || skyBoxBuffer == null) return;
 
         MatrixStack matrices = context.matrixStack();
-        matrices.push();
+        Matrix4f projMat = context.projectionMatrix();
 
+        RenderSystem.depthMask(false);
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
+        RenderSystem.setShaderFogStart(Float.MAX_VALUE);
+        RenderSystem.setShaderFogEnd(Float.MAX_VALUE);
+        RenderSystem.setShader(GameRenderer::getPositionColorProgram);
+
+        // Pass 1: black sky box (no rotation — always surrounds the camera)
+        matrices.push();
+        skyBoxBuffer.bind();
+        skyBoxBuffer.draw(matrices.peek().getPositionMatrix(), projMat, RenderSystem.getShader());
+        VertexBuffer.unbind();
+        matrices.pop();
+
+        // Pass 2: stars — oriented by ship heading so pitch/yaw affect what you see, plus slow drift
+        matrices.push();
+        ClientShipManager.ClientShipState localShip = ClientShipManager.INSTANCE.getLocalShip();
+        if (localShip != null) {
+            float tickDelta = context.tickDelta();
+            float shipYaw   = lerpAngle(localShip.prevRenderYaw,   localShip.renderYaw,   tickDelta);
+            float shipPitch = lerpAngle(localShip.prevRenderPitch, localShip.renderPitch, tickDelta);
+            matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(-shipYaw));
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-shipPitch));
+        }
         float time = (float)(System.currentTimeMillis() % 360000L) / 1000.0f;
         matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(time * 0.5f));
         matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(time * 0.2f));
 
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        RenderSystem.depthMask(false);
-        RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-
-        Matrix4f projMat = context.projectionMatrix();
-        Matrix4f modelViewMat = matrices.peek().getPositionMatrix();
-
         starsBuffer.bind();
-        starsBuffer.draw(modelViewMat, projMat, RenderSystem.getShader());
+        starsBuffer.draw(matrices.peek().getPositionMatrix(), projMat, RenderSystem.getShader());
         VertexBuffer.unbind();
-
-        RenderSystem.depthMask(true);
         RenderSystem.disableBlend();
-
         matrices.pop();
+
+        RenderSystem.enableCull();
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthMask(true);
+    }
+
+    private static float lerpAngle(float prev, float cur, float t) {
+        float diff = cur - prev;
+        while (diff >  180f) diff -= 360f;
+        while (diff < -180f) diff += 360f;
+        return prev + diff * t;
     }
 }

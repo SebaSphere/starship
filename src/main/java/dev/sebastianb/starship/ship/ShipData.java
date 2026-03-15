@@ -4,11 +4,16 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.util.Identifier;
+import net.minecraft.block.BlockState;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockBox;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 public class ShipData {
@@ -27,6 +32,8 @@ public class ShipData {
     private boolean isPiloted;
 
     private boolean dirty = true;
+
+    private final Map<BlockPos, BlockState> cachedBlocks = new HashMap<>();
 
     public ShipData(String name) {
         this.name = name;
@@ -141,7 +148,9 @@ public class ShipData {
     public Vec3d getSpacePos() { return spacePos; }
     public void setSpacePos(Vec3d pos) { this.spacePos = pos; dirty = true; }
     public float getSpaceYaw() { return spaceYaw; }
+    public void setSpaceYaw(float yaw) { this.spaceYaw = yaw; dirty = true; }
     public float getSpacePitch() { return spacePitch; }
+    public void setSpacePitch(float pitch) { this.spacePitch = Math.max(-89f, Math.min(89f, pitch)); dirty = true; }
     public Vec3d getVelocity() { return velocity; }
     public BlockBox getBlockBounds() { return blockBounds; }
     public void setBlockBounds(BlockBox bb) { this.blockBounds = bb; dirty = true; }
@@ -154,4 +163,20 @@ public class ShipData {
     public boolean isDirty() { return dirty; }
     public void markClean() { dirty = false; }
     public void markDirty() { dirty = true; }
+
+    public Map<BlockPos, BlockState> getCachedBlocks() { return Collections.unmodifiableMap(cachedBlocks); }
+
+    public void refreshBlockCache(ServerWorld world) {
+        cachedBlocks.clear();
+        BlockBox bb = blockBounds;
+        for (int x = bb.getMinX(); x <= bb.getMaxX(); x++) {
+            for (int y = bb.getMinY(); y <= bb.getMaxY(); y++) {
+                for (int z = bb.getMinZ(); z <= bb.getMaxZ(); z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    BlockState state = world.getBlockState(pos);
+                    if (!state.isAir()) cachedBlocks.put(pos, state);
+                }
+            }
+        }
+    }
 }

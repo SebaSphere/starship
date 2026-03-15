@@ -1,6 +1,7 @@
 package dev.sebastianb.starship.mixin;
 
 import dev.sebastianb.starship.Starship;
+import dev.sebastianb.starship.client.StencilHelper;
 import net.minecraft.client.gl.Framebuffer;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
@@ -11,15 +12,21 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Replaces the depth-only texture that Minecraft attaches to its FBO with a
- * DEPTH24_STENCIL8 renderbuffer so the stencil buffer is available for
- * ship rendering.
+ * Upgrades the main framebuffer's depth attachment from GL_DEPTH_COMPONENT (texture, no stencil)
+ * to GL_DEPTH24_STENCIL8 (texture, has stencil).
  *
- * The key mistake in naive implementations: Minecraft stores a TEXTURE in
- * depthAttachment (not a renderbuffer), so we must:
- *   1. Detach the texture from the FBO via glFramebufferTexture2D(..., 0)
- *   2. Delete it with glDeleteTextures (not glDeleteRenderbuffers)
- *   3. Attach the new renderbuffer via glFramebufferRenderbuffer
+ * Key design decisions vs the previous broken version:
+ *
+ *  1. We create a TEXTURE (not a renderbuffer) so Minecraft can still call
+ *     glBindTexture(depthAttachment) for depth-based post-processing.  Using a
+ *     renderbuffer caused "GL_INVALID_OPERATION in glBindTexture(non-gen name)" on resize
+ *     because renderbuffer IDs are not in the texture name-space.
+ *
+ *  2. The gating flag (StencilHelper.shouldPatch) ensures we only touch the FBO that
+ *     MinecraftClient.onResolutionChanged() creates — never post-processing FBOs.
+ *
+ *  3. We save/restore GL_FRAMEBUFFER_BINDING instead of blindly binding 0, so any FBO
+ *     Minecraft is mid-setup is left untouched (fixes the tilted-world bug).
  */
 @Mixin(Framebuffer.class)
 public abstract class FramebufferMixin {
@@ -30,43 +37,65 @@ public abstract class FramebufferMixin {
     @Shadow public int textureHeight;
 
     @Inject(method = "initFbo", at = @At("RETURN"))
-    private void starship_addStencilToFbo(int width, int height, boolean getError, CallbackInfo ci) {
+    private void starship_patchForStencil(int width, int height, boolean getError, CallbackInfo ci) {
+        if (!StencilHelper.shouldPatch) return;
+        StencilHelper.shouldPatch      = false;  // consume immediately
+        StencilHelper.stencilAvailable = false;  // reset; set true only on success
+
         if (depthAttachment == -1 || fbo == -1) return;
+
+        int prevFbo = GL30.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
 
         try {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
 
-            // Detach the existing depth texture (it's a texture, not a renderbuffer)
-            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,
-                GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
-
-            // Delete the old depth texture
+            // ── 1. Detach and delete Minecraft's depth-only texture ──────────────────
+            GL30.glFramebufferTexture2D(
+                GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                GL11.GL_TEXTURE_2D, 0, 0
+            );
             GL11.glDeleteTextures(depthAttachment);
 
-            // Create DEPTH24_STENCIL8 renderbuffer
-            int rbo = GL30.glGenRenderbuffers();
-            GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, rbo);
-            GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER,
-                GL30.GL_DEPTH24_STENCIL8, textureWidth, textureHeight);
-            GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0);
+            // ── 2. Create a DEPTH24_STENCIL8 texture ────────────────────────────────
+            // We use a texture (not a renderbuffer) so Minecraft can still call
+            // glBindTexture(depthAttachment) for post-processing depth reads.
+            int newTex = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, newTex);
+            GL30.glTexImage2D(
+                GL11.GL_TEXTURE_2D, 0,
+                GL30.GL_DEPTH24_STENCIL8,
+                textureWidth, textureHeight, 0,
+                GL30.GL_DEPTH_STENCIL,
+                GL30.GL_UNSIGNED_INT_24_8,
+                (java.nio.ByteBuffer) null
+            );
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 
-            // Attach as combined depth+stencil
-            GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER,
-                GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, rbo);
+            // ── 3. Attach as combined depth+stencil ─────────────────────────────────
+            GL30.glFramebufferTexture2D(
+                GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT,
+                GL11.GL_TEXTURE_2D, newTex, 0
+            );
 
-            depthAttachment = rbo;
+            // Keep the field a valid texture ID so Minecraft's delete/bind paths work.
+            depthAttachment = newTex;
 
             int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                Starship.LOGGER.warn(
-                    "Framebuffer not complete after stencil patch: 0x{}",
-                    Integer.toHexString(status)
-                );
+            if (status == GL30.GL_FRAMEBUFFER_COMPLETE) {
+                StencilHelper.stencilAvailable = true;
+                Starship.LOGGER.info("Starship: main FBO patched to DEPTH24_STENCIL8 texture");
+            } else {
+                Starship.LOGGER.warn("Starship: FBO incomplete after stencil patch: 0x{}",
+                    Integer.toHexString(status));
             }
-
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         } catch (Exception e) {
-            Starship.LOGGER.error("Failed to patch framebuffer for stencil", e);
+            Starship.LOGGER.error("Starship: failed to patch FBO for stencil", e);
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevFbo);
         }
     }
 }

@@ -1,0 +1,10 @@
+{
+  "item.starship.alignment_tool": "Ship Alignment Tool",
+  "key.starship.throttle_forward": "Throttle Forward",
+  "key.starship.throttle_back": "Throttle Back",
+  "key.starship.yaw_left": "Yaw Left",
+  "key.starship.yaw_right": "Yaw Right",
+  "key.starship.pitch_up": "Pitch Up",
+  "key.starship.pitch_down": "Pitch Down",
+  "category.starship": "Starship"
+}

@@ -10,6 +10,7 @@ import dev.sebastianb.starship.ship.ShipManager;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.command.CommandRegistryAccess;
+import net.minecraft.network.packet.s2c.play.PlayerSpawnPositionS2CPacket;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -20,6 +21,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.Collection;
+import java.util.UUID;
 
 import static net.minecraft.server.command.CommandManager.argument;
 import static net.minecraft.server.command.CommandManager.literal;
@@ -164,8 +166,21 @@ public class ShipCommands {
         }
 
         BlockPos anchor = ship.getAnchor();
+        Vec3d vel = player.getVelocity();
+
+        // Suppress the loading screen for cross-dimension teleport.
+        ShipNetworking.sendShipEnterPacket(player, player.getPitch());
         player.teleport(shipWorld, anchor.getX() + 0.5, anchor.getY() + 0.5,
                          anchor.getZ() + 0.5, 0f, 0f);
+
+        // Preserve momentum through the dimension switch.
+        player.setVelocity(vel);
+        player.velocityModified = true;
+
+        // player.teleport() across ship dimensions skips the vanilla path that sends
+        // PlayerSpawnPositionS2CPacket, so the client's DownloadingTerrainScreen never
+        // receives setReady() and stays open indefinitely. Send it manually.
+        player.networkHandler.sendPacket(new PlayerSpawnPositionS2CPacket(anchor, 0f));
 
         ShipNetworking.sendFullSync(player, mgr);
         src.sendFeedback(() -> Text.literal("§aTeleported to ship '" + name + "'."), false);
@@ -217,8 +232,16 @@ public class ShipCommands {
         }
 
         if (ship.isPiloted()) {
-            src.sendError(Text.literal("Ship '" + name + "' is already being piloted!"));
-            return 0;
+            UUID existingPilot = ship.getPilotUuid();
+            boolean pilotOnline = existingPilot != null
+                && src.getServer().getPlayerManager().getPlayer(existingPilot) != null;
+            if (pilotOnline) {
+                src.sendError(Text.literal("Ship '" + name + "' is already being piloted!"));
+                return 0;
+            }
+            // Pilot is offline — clear stale state and allow takeover.
+            ship.setPiloted(false);
+            ship.setPilotUuid(null);
         }
 
         ship.setPiloted(true);
