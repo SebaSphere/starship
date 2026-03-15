@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "starship",
+  "version": "${version}",
+  "name": "starship",
+  "description": "",
+  "authors": [],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/starship/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "client": [
+      "dev.sebastianb.starship.client.StarshipClient"
+    ],
+    "main": [
+      "dev.sebastianb.starship.Starship"
+    ]
+  },
+  "mixins": [
+    "starship.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}"
+  }
+}
