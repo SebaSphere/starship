@@ -254,6 +254,8 @@ public class ShipNetworking {
                 nbts.add(buf.readNbt());
             }
             client.execute(() -> {
+                // Clear all stale VBOs/meshes before populating from the fresh server state.
+                ClientShipManager.INSTANCE.clear();
                 for (var nbt : nbts) {
                     ShipData data = ShipData.fromNbt(nbt);
                     ClientShipManager.INSTANCE.addShipFromFullSync(data);

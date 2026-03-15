@@ -123,15 +123,16 @@ public class ShipWorldRenderer {
                                     float alpha, float tickDelta) {
         matrices.push();
         matrices.translate(rx, ry, rz);
-        // Full 3-D relative rotation: R_rel = Rx(remotePitch) · Ry(-relativeYaw) · Rx(-localPitch)
+        // Full 3-D relative rotation: R_rel = Rx(localPitch) · Ry(-relativeYaw) · Rx(-remotePitch)
+        // = R_local⁻¹ · R_remote  (transforms remote-local block coords into local-ship view space)
         // MatrixStack multiplications are post-multiplied, so the last call is applied to
         // the vertex first — giving the correct composition order:
-        //   1st: undo local ship's pitch  (Rx(-localPitch))
+        //   1st: undo remote ship's pitch (Rx(-remotePitch))
         //   2nd: apply yaw difference     (Ry(-relativeYaw))
-        //   3rd: apply remote ship's pitch (Rx(remotePitch))
-        matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(remotePitch));
+        //   3rd: apply local ship's pitch (Rx(localPitch))
+        matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(localPitch));
         matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(-relativeYaw));
-        matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-localPitch));
+        matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-remotePitch));
 
         Matrix4f mv = matrices.peek().getPositionMatrix();
 

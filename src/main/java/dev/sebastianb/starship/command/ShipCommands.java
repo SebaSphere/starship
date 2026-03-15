@@ -81,6 +81,9 @@ public class ShipCommands {
         ServerWorld world = src.getServer().getWorld(ship.getDimensionKey());
         if (world != null) {
             BlockPos anchor = ship.getAnchor();
+            // Unbreakable bedrock core at the anchor — this is the ship's center point
+            world.setBlockState(anchor, Blocks.BEDROCK.getDefaultState());
+            // Iron hull
             for (int x = -3; x <= 3; x++) {
                 for (int z = -3; z <= 3; z++) {
                     world.setBlockState(anchor.add(x, -1, z), Blocks.IRON_BLOCK.getDefaultState());
@@ -123,6 +126,7 @@ public class ShipCommands {
             world.setBlockState(anchor.add(-2, 3, -2), Blocks.GLOWSTONE.getDefaultState());
             world.setBlockState(anchor.add(2, 3, 2), Blocks.GLOWSTONE.getDefaultState());
             world.setBlockState(anchor.add(0, 0, -1), Blocks.REDSTONE_BLOCK.getDefaultState());
+            ship.refreshBlockCache(world);
         }
 
         src.sendFeedback(() -> Text.literal("§aShip '" + name + "' created!"), true);
@@ -291,44 +295,18 @@ public class ShipCommands {
             return 0;
         }
 
-        BlockPos anchor = ship.getAnchor();
-        int searchRadius = 64;
-        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-        int blockCount = 0;
-
-        for (int x = anchor.getX() - searchRadius; x <= anchor.getX() + searchRadius; x++) {
-            for (int y = Math.max(world.getBottomY(), anchor.getY() - searchRadius);
-                 y <= Math.min(world.getTopY() - 1, anchor.getY() + searchRadius); y++) {
-                for (int z = anchor.getZ() - searchRadius; z <= anchor.getZ() + searchRadius; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState state = world.getBlockState(pos);
-                    if (!state.isAir()) {
-                        minX = Math.min(minX, x);
-                        minY = Math.min(minY, y);
-                        minZ = Math.min(minZ, z);
-                        maxX = Math.max(maxX, x);
-                        maxY = Math.max(maxY, y);
-                        maxZ = Math.max(maxZ, z);
-                        blockCount++;
-                    }
-                }
-            }
-        }
+        ship.refreshBlockCache(world);
+        int blockCount = ship.getCachedBlocks().size();
 
         if (blockCount == 0) {
             src.sendError(Text.literal("No blocks found near anchor!"));
             return 0;
         }
 
-        BlockBox newBounds = new BlockBox(minX, minY, minZ, maxX, maxY, maxZ);
-        ship.setBlockBounds(newBounds);
-        ship.markDirty();
-
-        final int fc = blockCount;
+        BlockBox newBounds = ship.getBlockBounds();
         src.sendFeedback(() -> Text.literal(String.format(
             "§aBounds recalculated: %d blocks, (%d,%d,%d)->(%d,%d,%d)",
-            fc, newBounds.getMinX(), newBounds.getMinY(), newBounds.getMinZ(),
+            blockCount, newBounds.getMinX(), newBounds.getMinY(), newBounds.getMinZ(),
             newBounds.getMaxX(), newBounds.getMaxY(), newBounds.getMaxZ()
         )), true);
         return 1;

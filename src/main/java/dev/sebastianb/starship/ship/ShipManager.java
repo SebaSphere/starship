@@ -311,11 +311,12 @@ public class ShipManager extends PersistentState {
                 double destY = anchorRelY + remote.getAnchor().getY();
                 double destZ = anchorRelZ + remote.getAnchor().getZ();
 
-                // Check if the mapped destination falls within the remote ship's block bounds.
+                // Check if the mapped destination falls within the remote ship's block bounds,
+                // expanded by 0.5 blocks to catch players that clip through edges.
                 BlockBox bb = remote.getBlockBounds();
-                if (destX < bb.getMinX() || destX > bb.getMaxX() + 1) continue;
-                if (destY < bb.getMinY() || destY > bb.getMaxY() + 1) continue;
-                if (destZ < bb.getMinZ() || destZ > bb.getMaxZ() + 1) continue;
+                if (destX < bb.getMinX() - 0.5 || destX > bb.getMaxX() + 1.5) continue;
+                if (destY < bb.getMinY() - 0.5 || destY > bb.getMaxY() + 1.5) continue;
+                if (destZ < bb.getMinZ() - 0.5 || destZ > bb.getMaxZ() + 1.5) continue;
 
                 // Rotate the player's look direction through R_rel⁻¹ to preserve facing in space.
                 double playerYawRad   = Math.toRadians(player.getYaw());
@@ -386,7 +387,10 @@ public class ShipManager extends PersistentState {
         if (tickCounter % 100 == 0) {
             for (ShipData ship : ships.values()) {
                 ServerWorld world = server.getWorld(ship.getDimensionKey());
-                if (world != null) ship.refreshBlockCache(world);
+                if (world != null) {
+                    ship.refreshBlockCache(world);
+                    forceLoadShipChunks(world, ship.getBlockBounds(), true);
+                }
             }
             this.markDirty();
         }

@@ -8,6 +8,7 @@ import net.minecraft.fluid.Fluids;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.BlockRenderView;
+import net.minecraft.world.LightType;
 import net.minecraft.world.biome.ColorResolver;
 import net.minecraft.world.chunk.light.LightingProvider;
 import org.jetbrains.annotations.Nullable;
@@ -63,6 +64,20 @@ public class FakeBlockRenderView implements BlockRenderView {
         };
     }
 
+    /**
+     * WorldRenderer.getLightmapCoordinates calls this directly on the BlockRenderView.
+     * Return sky=15 (open void space, no occlusion) and block=0 so that emissive blocks
+     * contribute their own luminance via the max(blockLight, state.getLuminance()) path,
+     * while non-emissive blocks are lit purely by ambient sky light.
+     * The lightmap texture handles the actual per-dimension/time-of-day brightness.
+     */
+    @Override
+    public int getLightLevel(LightType type, BlockPos pos) {
+        // Space void dimension has no sky light source; block light comes solely from
+        // block luminance via WorldRenderer's max(providerBlockLight, state.getLuminance()).
+        return 0;
+    }
+
     @Override
     public LightingProvider getLightingProvider() {
         net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
@@ -79,6 +94,7 @@ public class FakeBlockRenderView implements BlockRenderView {
 
     @Override
     public int getLuminance(BlockPos pos) {
-        return 15;
+        BlockState state = blocks.get(pos);
+        return state != null ? state.getLuminance() : 0;
     }
 }

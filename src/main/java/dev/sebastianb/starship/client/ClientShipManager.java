@@ -172,6 +172,14 @@ public class ClientShipManager {
             return s;
         });
 
+        // Close any old VBOs before overwriting state with fresh server data.
+        if (state.mesh != null) {
+            state.mesh.close();
+            state.mesh = null;
+        }
+        state.blocks.clear();
+        state.entities.clear();
+
         state.spacePos        = data.getSpacePos();
         state.spaceYaw        = data.getSpaceYaw();
         state.spacePitch      = data.getSpacePitch();
@@ -188,6 +196,7 @@ public class ClientShipManager {
         state.dimensionKey  = data.getDimensionKey();
         state.blockBounds   = data.getBlockBounds();
         state.anchor        = data.getAnchor();
+        state.blocksDirty   = true;
         state.hullDirty     = true;
 
         StarshipClient.registerSkyRenderer(state.dimensionKey);

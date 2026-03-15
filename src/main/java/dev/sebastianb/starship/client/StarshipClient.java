@@ -5,6 +5,7 @@ import dev.sebastianb.starship.network.ShipNetworking;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.DimensionRenderingRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
@@ -57,6 +58,12 @@ public class StarshipClient implements ClientModInitializer {
         ));
 
         ShipNetworking.registerS2CReceivers();
+
+        // Clear all cached ship render state on disconnect so stale meshes/blocks
+        // from the previous world don't persist into the next session.
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ClientShipManager.INSTANCE.clear();
+        });
 
         // Flush pending network state into the lerp slots at the START of each tick.
         // This ensures tickDelta (0→1) always spans exactly one tick of movement,

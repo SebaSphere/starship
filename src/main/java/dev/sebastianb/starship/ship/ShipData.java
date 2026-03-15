@@ -13,7 +13,9 @@ import net.minecraft.world.World;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedList;
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
 
 public class ShipData {
@@ -166,17 +168,81 @@ public class ShipData {
 
     public Map<BlockPos, BlockState> getCachedBlocks() { return Collections.unmodifiableMap(cachedBlocks); }
 
+    /**
+     * Flood-fills from the anchor block, jumping gaps up to 4 blocks,
+     * collecting up to 2000 solid blocks. After the flood fill, scans
+     * the bounding box for any solid blocks in enclosed spaces that the
+     * flood fill missed. Updates {@link #blockBounds} to match.
+     */
     public void refreshBlockCache(ServerWorld world) {
         cachedBlocks.clear();
-        BlockBox bb = blockBounds;
-        for (int x = bb.getMinX(); x <= bb.getMaxX(); x++) {
-            for (int y = bb.getMinY(); y <= bb.getMaxY(); y++) {
-                for (int z = bb.getMinZ(); z <= bb.getMaxZ(); z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState state = world.getBlockState(pos);
-                    if (!state.isAir()) cachedBlocks.put(pos, state);
+        final int maxBlocks = 2000;
+        final int gap = 4;
+
+        BlockState anchorState = world.getBlockState(anchor);
+        if (anchorState.isAir()) return;
+
+        Queue<BlockPos> queue = new LinkedList<>();
+        cachedBlocks.put(anchor, anchorState);
+        queue.add(anchor);
+
+        // Phase 1: Flood fill with gap jumping (Chebyshev distance <= gap)
+        while (!queue.isEmpty() && cachedBlocks.size() < maxBlocks) {
+            BlockPos current = queue.poll();
+            for (int dx = -gap; dx <= gap; dx++) {
+                for (int dy = -gap; dy <= gap; dy++) {
+                    for (int dz = -gap; dz <= gap; dz++) {
+                        if (dx == 0 && dy == 0 && dz == 0) continue;
+                        BlockPos neighbor = current.add(dx, dy, dz);
+                        if (cachedBlocks.containsKey(neighbor)) continue;
+                        BlockState state = world.getBlockState(neighbor);
+                        if (!state.isAir()) {
+                            cachedBlocks.put(neighbor, state);
+                            queue.add(neighbor);
+                            if (cachedBlocks.size() >= maxBlocks) { queue.clear(); break; }
+                        }
+                    }
+                    if (cachedBlocks.size() >= maxBlocks) break;
+                }
+                if (cachedBlocks.size() >= maxBlocks) break;
+            }
+        }
+
+        // Phase 2: Fill enclosed spaces — any solid block inside the bounding box
+        // that the flood fill didn't reach (void dims have no stray blocks).
+        if (cachedBlocks.size() < maxBlocks && !cachedBlocks.isEmpty()) {
+            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+            for (BlockPos pos : cachedBlocks.keySet()) {
+                minX = Math.min(minX, pos.getX()); maxX = Math.max(maxX, pos.getX());
+                minY = Math.min(minY, pos.getY()); maxY = Math.max(maxY, pos.getY());
+                minZ = Math.min(minZ, pos.getZ()); maxZ = Math.max(maxZ, pos.getZ());
+            }
+            for (int x = minX; x <= maxX && cachedBlocks.size() < maxBlocks; x++) {
+                for (int y = minY; y <= maxY && cachedBlocks.size() < maxBlocks; y++) {
+                    for (int z = minZ; z <= maxZ && cachedBlocks.size() < maxBlocks; z++) {
+                        BlockPos p = new BlockPos(x, y, z);
+                        if (cachedBlocks.containsKey(p)) continue;
+                        BlockState st = world.getBlockState(p);
+                        if (!st.isAir()) {
+                            cachedBlocks.put(p, st);
+                        }
+                    }
                 }
             }
+        }
+
+        // Update block bounds from discovered blocks
+        if (!cachedBlocks.isEmpty()) {
+            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+            for (BlockPos pos : cachedBlocks.keySet()) {
+                minX = Math.min(minX, pos.getX()); maxX = Math.max(maxX, pos.getX());
+                minY = Math.min(minY, pos.getY()); maxY = Math.max(maxY, pos.getY());
+                minZ = Math.min(minZ, pos.getZ()); maxZ = Math.max(maxZ, pos.getZ());
+            }
+            blockBounds = new BlockBox(minX, minY, minZ, maxX, maxY, maxZ);
+            dirty = true;
         }
     }
 }
